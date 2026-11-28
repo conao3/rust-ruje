@@ -1,4 +1,8 @@
-# Ruje
+<p align="center"><img src="docs/assets/banner.png" alt="Ruje: An experimental Clojure interpreter written in Rust" width="880"></p>
+<p align="center"><strong>An experimental Clojure interpreter written in Rust</strong></p>
+<p align="center"><a href="https://github.com/conao3/rust-ruje/stargazers"><img src="https://img.shields.io/github/stars/conao3/rust-ruje?style=flat" alt="GitHub stars"></a></p>
+<p align="center"><a href="#features">Features</a> | <a href="#getting-started">Getting Started</a> | <a href="#development">Development</a> | <a href="#license">License</a></p>
+<h1>Ruje</h1>
 
 A Clojure implementation written in Rust.
 
