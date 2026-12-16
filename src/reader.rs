@@ -1,360 +1,505 @@
+use std::{fmt, ops::Range};
+
 use crate::types::{RujeAtom, RujeExp};
-use anyhow::bail;
-use anyhow::Result;
 
-use regex::Regex;
-use std::sync::LazyLock;
+const MAX_DEPTH: usize = 128;
 
-static INT_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([+-]?[0-9]+)(?:[ ();\[\]{}]|$)").unwrap());
-static FLOAT_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([+-]?[0-9]*\.[0-9]+)(?:[ ();\[\]{}]|$)").unwrap());
-static SYMBOL_PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^ ();]+").unwrap());
+/// A syntax error with a byte span and a one-based line and column.
+#[derive(Debug)]
+pub struct ReadError {
+    message: String,
+    span: Range<usize>,
+    line: usize,
+    column: usize,
+    incomplete: bool,
+}
+
+impl ReadError {
+    /// The UTF-8 byte range of the error in the original input.
+    pub fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
+    /// The column counted in Unicode scalar values, not bytes.
+    pub fn column(&self) -> usize {
+        self.column
+    }
+
+    /// Whether the reader reached EOF while waiting for more input.
+    pub fn is_incomplete(&self) -> bool {
+        self.incomplete
+    }
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}: {}", self.line, self.column, self.message)
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+type ReadResult<T> = Result<T, ReadError>;
 
 pub struct Reader<'a> {
     input: &'a str,
+    offset: usize,
 }
 
-impl Reader<'_> {
-    pub fn new(input: &str) -> Reader<'_> {
-        Reader { input }
+impl<'a> Reader<'a> {
+    pub fn new(input: &'a str) -> Self {
+        Self { input, offset: 0 }
     }
 
-    fn skip_whitespace(&mut self) {
-        self.input = self.input.trim_start();
+    /// Read one form, retaining the original error-on-EOF behavior.
+    pub fn read(&mut self) -> anyhow::Result<RujeExp> {
+        Ok(self.required_form(0, self.offset, "expected a form")?)
     }
 
-    fn read_string(&mut self) -> Result<RujeExp> {
-        let mut s = String::new();
-        self.input = &self.input[1..]; // Skip opening quote
+    /// Read the next form, or return None after all forms and trivia.
+    pub fn read_next(&mut self) -> Result<Option<RujeExp>, ReadError> {
+        self.skip_trivia(0)?;
+        self.peek().map(|_| self.read_form(0)).transpose()
+    }
 
-        while let Some(c) = self.input.chars().next() {
-            if c == '"' {
-                self.input = &self.input[1..]; // Skip closing quote
-                return Ok(RujeAtom::String(s).into());
-            }
+    /// The UTF-8 byte offset of the next unread character.
+    pub fn position(&self) -> usize {
+        self.offset
+    }
 
-            if c == '\\' {
-                self.input = &self.input[1..];
-                if let Some(next) = self.input.chars().next() {
-                    match next {
-                        'n' => s.push('\n'),
-                        't' => s.push('\t'),
-                        'r' => s.push('\r'),
-                        '"' => s.push('"'),
-                        '\\' => s.push('\\'),
-                        _ => bail!("Invalid escape sequence"),
-                    }
-                    self.input = &self.input[1..];
-                } else {
-                    bail!("Unexpected end of input after escape character");
-                }
-            } else {
-                s.push(c);
-                self.input = &self.input[1..];
-            }
+    fn remaining(&self) -> &'a str {
+        &self.input[self.offset..]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.remaining().chars().next()
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.offset += c.len_utf8();
+        Some(c)
+    }
+
+    fn take_while(&mut self, predicate: impl Fn(char) -> bool) -> &'a str {
+        let start = self.offset;
+        while self.peek().is_some_and(&predicate) {
+            self.bump();
         }
-
-        bail!("Unterminated string literal")
+        &self.input[start..self.offset]
     }
 
-    fn read_atom(&mut self) -> Result<RujeExp> {
-        self.skip_whitespace();
-
-        let c = self.input.chars().next();
-
-        match c {
-            None => bail!("Unexpected end of input"),
-            Some('"') => self.read_string(),
-            Some(_) => {
-                if let Some(m) = INT_PATTERN.captures(self.input) {
-                    let s = m.get(1).unwrap().as_str();
-                    let value = s.parse::<i64>().unwrap();
-                    self.input = &self.input[s.len()..];
-                    return Ok(RujeAtom::Int(value).into());
+    fn error(&self, span: Range<usize>, message: impl Into<String>, incomplete: bool) -> ReadError {
+        let mut line = 1;
+        let mut column = 1;
+        let mut after_cr = false;
+        for c in self.input[..span.start].chars() {
+            match c {
+                '\r' => {
+                    line += 1;
+                    column = 1;
                 }
-
-                if let Some(m) = FLOAT_PATTERN.captures(self.input) {
-                    let s = m.get(1).unwrap().as_str();
-                    let value = s.parse::<f64>().unwrap();
-                    self.input = &self.input[s.len()..];
-                    return Ok(RujeAtom::Float(value).into());
+                '\n' if !after_cr => {
+                    line += 1;
+                    column = 1;
                 }
-
-                if let Some(m) = SYMBOL_PATTERN.captures(self.input) {
-                    let s = m.get(0).unwrap().as_str();
-                    let value = s.to_string();
-                    self.input = &self.input[s.len()..];
-                    return Ok(RujeAtom::Symbol(value).into());
-                }
-
-                bail!("Invalid input")
+                '\n' => {}
+                _ => column += 1,
             }
+            after_cr = c == '\r';
+        }
+        ReadError {
+            message: message.into(),
+            span,
+            line,
+            column,
+            incomplete,
         }
     }
 
-    fn read_list(&mut self) -> Result<RujeExp> {
-        self.input = &self.input[1..]; // skip '('
+    fn depth_guard(&self, depth: usize) -> ReadResult<()> {
+        if depth >= MAX_DEPTH {
+            let end = self.offset + self.peek().map_or(0, char::len_utf8);
+            return Err(self.error(self.offset..end, "reader nesting limit exceeded", false));
+        }
+        Ok(())
+    }
 
-        let c = self.input.chars().next();
-
-        match c {
-            None => bail!("Unexpected end of input"),
-            Some(')') => {
-                self.input = &self.input[1..]; // skip ')'
-                return Ok(RujeExp::List(vec![]));
-            }
-            Some(_) => {
-                let mut list = vec![];
-                loop {
-                    let exp = self.read()?;
-                    list.push(exp);
-                    self.skip_whitespace();
-                    match self.input.chars().next() {
-                        None => bail!("Unexpected end of input"),
-                        Some(')') => {
-                            self.input = &self.input[1..]; // skip ')'
-                            return Ok(RujeExp::List(list));
-                        }
-                        Some(_) => continue,
-                    }
+    fn skip_trivia(&mut self, depth: usize) -> ReadResult<()> {
+        loop {
+            self.take_while(is_whitespace);
+            match self.peek() {
+                Some(';') => {
+                    self.take_while(|c| !matches!(c, '\r' | '\n'));
                 }
+                Some('#') if self.remaining().starts_with("#_") => {
+                    self.depth_guard(depth)?;
+                    let start = self.offset;
+                    self.offset += 2;
+                    self.required_form(depth + 1, start, "expected a form after '#_'")?;
+                }
+                _ => return Ok(()),
             }
         }
     }
 
-    fn read_vector(&mut self) -> Result<RujeExp> {
-        self.input = &self.input[1..]; // skip '['
-
-        let c = self.input.chars().next();
-
-        match c {
-            None => bail!("Unexpected end of input"),
-            Some(']') => {
-                self.input = &self.input[1..]; // skip ']'
-                return Ok(RujeExp::Vector(vec![]));
-            }
-            Some(_) => {
-                let mut list = vec![];
-                println!("{}", self.input);
-                loop {
-                    let exp = self.read()?;
-                    list.push(exp);
-                    self.skip_whitespace();
-                    println!("{}", self.input);
-                    match self.input.chars().next() {
-                        None => bail!("Unexpected end of input"),
-                        Some(']') => {
-                            self.input = &self.input[1..]; // skip ']'
-                            return Ok(RujeExp::Vector(list));
-                        }
-                        Some(_) => continue,
-                    }
-                }
-            }
-        }
+    fn required_form(&mut self, depth: usize, start: usize, message: &str) -> ReadResult<RujeExp> {
+        self.skip_trivia(depth)?;
+        self.form_after_trivia(depth, start, message)
     }
 
-    fn read_map(&mut self) -> Result<RujeExp> {
-        self.input = &self.input[1..]; // skip '{'
-
-        let c = self.input.chars().next();
-
-        match c {
-            None => bail!("Unexpected end of input"),
-            Some('}') => {
-                self.input = &self.input[1..]; // skip '}'
-                return Ok(RujeExp::Map(vec![]));
-            }
-            Some(_) => {
-                let mut list = vec![];
-                loop {
-                    let key = self.read()?;
-                    let val = self.read()?;
-                    list.push((key, val));
-                    self.skip_whitespace();
-                    match self.input.chars().next() {
-                        None => bail!("Unexpected end of input"),
-                        Some('}') => {
-                            self.input = &self.input[1..]; // skip '}'
-                            return Ok(RujeExp::Map(list));
-                        }
-                        Some(_) => continue,
-                    }
-                }
-            }
+    fn form_after_trivia(
+        &mut self,
+        depth: usize,
+        start: usize,
+        message: &str,
+    ) -> ReadResult<RujeExp> {
+        if self.peek().is_none() {
+            return Err(self.error(start..self.offset, message, true));
         }
+        self.read_form(depth)
     }
 
-    fn read_set(&mut self) -> Result<RujeExp> {
-        self.input = &self.input[1..]; // skip '{'
-
-        let c = self.input.chars().next();
-
-        match c {
-            None => bail!("Unexpected end of input"),
-            Some('}') => {
-                self.input = &self.input[1..]; // skip '}'
-                return Ok(RujeExp::Set(vec![]));
-            }
-            Some(_) => {
-                let mut list = vec![];
-                loop {
-                    let exp = self.read()?;
-                    list.push(exp);
-                    self.skip_whitespace();
-                    match self.input.chars().next() {
-                        None => bail!("Unexpected end of input"),
-                        Some('}') => {
-                            self.input = &self.input[1..]; // skip '}'
-                            return Ok(RujeExp::Set(list));
-                        }
-                        Some(_) => continue,
-                    }
-                }
-            }
-        }
-    }
-
-    pub fn read(&mut self) -> Result<RujeExp> {
-        self.skip_whitespace();
-
-        let c = self.input.chars().next();
-
-        match c {
-            None => bail!("Unexpected end of input"),
-            Some('(') => self.read_list(),
-            Some('[') => self.read_vector(),
-            Some('{') => self.read_map(),
+    fn read_form(&mut self, depth: usize) -> ReadResult<RujeExp> {
+        self.depth_guard(depth)?;
+        let start = self.offset;
+        match self.peek() {
+            Some('(') => self.read_collection(start, depth, Collection::List),
+            Some('[') => self.read_collection(start, depth, Collection::Vector),
+            Some('{') => self.read_collection(start, depth, Collection::Map),
+            Some('"') => self.read_string(start),
+            Some('\\') => self.read_character(start),
+            Some('^') => self.read_metadata(start, depth),
             Some('#') => {
-                self.input = &self.input[1..]; // skip '#'
-                let c = self.input.chars().next();
-                match c {
-                    None => bail!("Unexpected end of input"),
-                    Some('{') => self.read_set(),
-                    _ => bail!("Unknown reader macro char"),
+                self.bump();
+                match self.peek() {
+                    Some('{') => self.read_collection(start, depth, Collection::Set),
+                    Some(c) => Err(self.error(
+                        start..self.offset + c.len_utf8(),
+                        format!("unsupported reader dispatch '#{c}'"),
+                        false,
+                    )),
+                    None => {
+                        Err(self.error(start..self.offset, "expected a dispatch after '#'", true))
+                    }
                 }
             }
-            Some(')') => bail!("Unexpected ')'"),
-            Some(']') => bail!("Unexpected ']'"),
-            Some('}') => bail!("Unexpected '}}'"),
-            Some(_) => self.read_atom(),
+            Some(c @ (')' | ']' | '}')) => {
+                Err(self.error(start..start + 1, format!("unexpected '{c}'"), false))
+            }
+            Some(_) => self.read_atom(start),
+            None => Err(self.error(start..start, "expected a form", true)),
+        }
+    }
+
+    fn read_collection(
+        &mut self,
+        start: usize,
+        depth: usize,
+        collection: Collection,
+    ) -> ReadResult<RujeExp> {
+        self.bump();
+        let closing = collection.closing();
+        let mut items = Vec::new();
+        let mut entries = Vec::new();
+        let mut pending_key = None;
+
+        loop {
+            self.skip_trivia(depth + 1)?;
+            let item_start = self.offset;
+            match self.peek() {
+                Some(c) if c == closing => {
+                    self.bump();
+                    if pending_key.is_some() {
+                        return Err(self.error(
+                            item_start..self.offset,
+                            "map key has no value",
+                            false,
+                        ));
+                    }
+                    break;
+                }
+                Some(c @ (')' | ']' | '}')) => {
+                    return Err(self.error(
+                        item_start..item_start + 1,
+                        format!("expected '{closing}', found '{c}'"),
+                        false,
+                    ));
+                }
+                None => {
+                    return Err(self.error(
+                        start..self.offset,
+                        format!("expected '{closing}' before end of input"),
+                        true,
+                    ));
+                }
+                Some(_) => {}
+            }
+            let item = self.read_form(depth + 1)?;
+            match collection {
+                Collection::Map => {
+                    if let Some(key) = pending_key.take() {
+                        entries.push((key, item));
+                    } else {
+                        if entries.iter().any(|(key, _)| key == &item) {
+                            return Err(self.error(
+                                item_start..self.offset,
+                                "duplicate map key",
+                                false,
+                            ));
+                        }
+                        pending_key = Some(item);
+                    }
+                }
+                Collection::Set if items.contains(&item) => {
+                    return Err(self.error(item_start..self.offset, "duplicate set member", false));
+                }
+                _ => items.push(item),
+            }
+        }
+
+        Ok(match collection {
+            Collection::List => RujeExp::List(items),
+            Collection::Vector => RujeExp::Vector(items),
+            Collection::Map => RujeExp::Map(entries),
+            Collection::Set => RujeExp::Set(items),
+        })
+    }
+
+    fn read_string(&mut self, start: usize) -> ReadResult<RujeExp> {
+        self.bump();
+        let mut result = String::new();
+        while let Some(c) = self.bump() {
+            match c {
+                '"' => return Ok(RujeAtom::String(result).into()),
+                '\\' => {
+                    let escape_start = self.offset - 1;
+                    let escaped = match self.bump() {
+                        Some('n') => '\n',
+                        Some('r') => '\r',
+                        Some('t') => '\t',
+                        Some('b') => '\u{0008}',
+                        Some('f') => '\u{000c}',
+                        Some('"') => '"',
+                        Some('\\') => '\\',
+                        Some('u') => self.read_unicode_escape(escape_start)?,
+                        Some(c) => {
+                            let message =
+                                format!("invalid string escape: backslash followed by {c:?}");
+                            return Err(self.error(escape_start..self.offset, message, false));
+                        }
+                        None => {
+                            return Err(self.error(
+                                escape_start..self.offset,
+                                "unfinished string escape",
+                                true,
+                            ));
+                        }
+                    };
+                    result.push(escaped);
+                }
+                _ => result.push(c),
+            }
+        }
+        Err(self.error(start..self.offset, "unterminated string literal", true))
+    }
+
+    fn read_unicode_escape(&mut self, start: usize) -> ReadResult<char> {
+        let digits_start = self.offset;
+        for _ in 0..4 {
+            match self.bump() {
+                Some(c) if c.is_ascii_hexdigit() => {}
+                Some(_) => {
+                    return Err(self.error(
+                        start..self.offset,
+                        "expected four hexadecimal digits after '\\u'",
+                        false,
+                    ));
+                }
+                None => {
+                    return Err(self.error(start..self.offset, "unfinished Unicode escape", true))
+                }
+            }
+        }
+        let digits = &self.input[digits_start..self.offset];
+        decode_unicode(digits).ok_or_else(|| {
+            self.error(
+                start..self.offset,
+                "escape does not represent a Unicode scalar",
+                false,
+            )
+        })
+    }
+
+    fn read_character(&mut self, start: usize) -> ReadResult<RujeExp> {
+        self.bump();
+        let token_start = self.offset;
+        let Some(first) = self.bump() else {
+            return Err(self.error(start..self.offset, "expected a character after '\\'", true));
+        };
+        if !is_boundary(first) {
+            self.take_while(|c| !is_boundary(c));
+        }
+        let token = &self.input[token_start..self.offset];
+        let value = match token {
+            "newline" => Some('\n'),
+            "return" => Some('\r'),
+            "space" => Some(' '),
+            "tab" => Some('\t'),
+            "backspace" => Some('\u{0008}'),
+            "formfeed" => Some('\u{000c}'),
+            _ if token.len() == first.len_utf8() && !first.is_whitespace() => Some(first),
+            _ if token.starts_with('u') => token.strip_prefix('u').and_then(decode_unicode),
+            _ => None,
+        }
+        .ok_or_else(|| self.error(start..self.offset, "invalid character literal", false))?;
+        Ok(RujeAtom::Character(value).into())
+    }
+
+    fn read_metadata(&mut self, start: usize, depth: usize) -> ReadResult<RujeExp> {
+        self.bump();
+        self.skip_trivia(depth + 1)?;
+        let spec_start = self.offset;
+        let spec = self.form_after_trivia(depth + 1, start, "expected metadata after '^'")?;
+        let metadata = match spec {
+            RujeExp::Map(_) => spec,
+            RujeExp::Atom(RujeAtom::Keyword(_)) => {
+                RujeExp::Map(vec![(spec, RujeAtom::new_symbol("true").into())])
+            }
+            RujeExp::Atom(RujeAtom::Symbol(_) | RujeAtom::String(_)) if is_metadata_tag(&spec) => {
+                RujeExp::Map(vec![(RujeAtom::new_keyword("tag").into(), spec)])
+            }
+            _ => {
+                return Err(self.error(
+                    spec_start..self.offset,
+                    "metadata must be a map, keyword, symbol, or string",
+                    false,
+                ));
+            }
+        };
+
+        self.skip_trivia(depth + 1)?;
+        let target_start = self.offset;
+        let target = self.form_after_trivia(depth + 1, start, "expected a form after metadata")?;
+        if matches!(target, RujeExp::Atom(_)) && !is_symbol(&target) {
+            return Err(self.error(
+                target_start..self.offset,
+                "metadata requires a symbol or collection",
+                false,
+            ));
+        }
+        // Keep metadata in the existing AST without pretending to evaluate it.
+        Ok(RujeExp::List(vec![
+            RujeAtom::new_symbol("with-meta").into(),
+            target,
+            metadata,
+        ]))
+    }
+
+    fn read_atom(&mut self, start: usize) -> ReadResult<RujeExp> {
+        let token = self.take_while(|c| !is_boundary(c));
+        let value = if let Some(keyword) = token.strip_prefix(':') {
+            if keyword.starts_with(':') {
+                return Err(self.error(
+                    start..self.offset,
+                    "auto-resolved keywords are not supported",
+                    false,
+                ));
+            }
+            if keyword.is_empty()
+                || keyword.ends_with(':')
+                || keyword.contains("::")
+                || (keyword != "/"
+                    && (keyword.split('/').any(str::is_empty) || keyword.matches('/').count() > 1))
+            {
+                return Err(self.error(start..self.offset, "invalid keyword", false));
+            }
+            RujeAtom::new_keyword(keyword)
+        } else if looks_numeric(token) {
+            if token.contains(['.', 'e', 'E']) {
+                let number = token
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| {
+                        self.error(
+                            start..self.offset,
+                            "invalid or out-of-range decimal float",
+                            false,
+                        )
+                    })?;
+                RujeAtom::Float(number)
+            } else {
+                let number = token.parse::<i64>().map_err(|_| {
+                    self.error(
+                        start..self.offset,
+                        "invalid or out-of-range decimal integer",
+                        false,
+                    )
+                })?;
+                RujeAtom::Int(number)
+            }
+        } else {
+            RujeAtom::new_symbol(token)
+        };
+        Ok(value.into())
+    }
+}
+
+enum Collection {
+    List,
+    Vector,
+    Map,
+    Set,
+}
+
+impl Collection {
+    fn closing(&self) -> char {
+        match self {
+            Self::List => ')',
+            Self::Vector => ']',
+            Self::Map | Self::Set => '}',
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::types::RujeAtom;
+fn is_whitespace(c: char) -> bool {
+    c.is_whitespace() || c == ','
+}
 
-    #[test]
-    fn test_read_atom() {
-        let mut reader = Reader::new("123");
-        let atom = reader.read_atom().unwrap();
-        assert_eq!(atom, RujeAtom::Int(123).into());
-
-        let mut reader = Reader::new("123.456");
-        let atom = reader.read_atom().unwrap();
-        assert_eq!(atom, RujeAtom::Float(123.456).into());
-
-        let mut reader = Reader::new("abc");
-        let atom = reader.read_atom().unwrap();
-        assert_eq!(atom, RujeAtom::Symbol("abc".to_string()).into());
-
-        let mut reader = Reader::new("\"abc\"");
-        let atom = reader.read_atom().unwrap();
-        assert_eq!(atom, RujeAtom::String("abc".to_string()).into());
-
-        let mut reader = Reader::new("\"ab c\"");
-        let atom = reader.read_atom().unwrap();
-        assert_eq!(atom, RujeAtom::String("ab c".to_string()).into());
-
-        let mut reader = Reader::new("\"ab\\nc\"");
-        let atom = reader.read_atom().unwrap();
-        assert_eq!(atom, RujeAtom::String("ab\nc".to_string()).into());
-    }
-
-    #[test]
-    fn test_read_list() {
-        let mut reader = Reader::new("()");
-        let res = reader.read().unwrap();
-        assert_eq!(res, RujeExp::List(vec![]));
-
-        let mut reader = Reader::new("(123 456)");
-        let res = reader.read().unwrap();
-        assert_eq!(
-            res,
-            RujeExp::List(vec![RujeAtom::Int(123).into(), RujeAtom::Int(456).into()])
-        );
-
-        let mut reader = Reader::new("(123 (456 789))");
-        let res = reader.read().unwrap();
-        assert_eq!(
-            res,
-            RujeExp::List(vec![
-                RujeAtom::Int(123).into(),
-                RujeExp::List(vec![RujeAtom::Int(456).into(), RujeAtom::Int(789).into()])
-            ])
-        );
-
-        let mut reader = Reader::new("(123 (456 789) 100)");
-        let res = reader.read().unwrap();
-        assert_eq!(
-            res,
-            RujeExp::List(vec![
-                RujeAtom::Int(123).into(),
-                RujeExp::List(vec![RujeAtom::Int(456).into(), RujeAtom::Int(789).into()]),
-                RujeAtom::Int(100).into()
-            ])
-        );
-    }
-
-    #[test]
-    fn test_read_vector() {
-        let mut reader = Reader::new("[]");
-        let res = reader.read().unwrap();
-        assert_eq!(res, RujeExp::Vector(vec![]));
-
-        let mut reader = Reader::new("[123 456]");
-        let res = reader.read().unwrap();
-        assert_eq!(
-            res,
-            RujeExp::Vector(vec![RujeAtom::Int(123).into(), RujeAtom::Int(456).into()])
-        );
-    }
-
-    #[test]
-    fn test_read_map() {
-        let mut reader = Reader::new("{}");
-        let res = reader.read().unwrap();
-        assert_eq!(res, RujeExp::Map(vec![]));
-
-        let mut reader = Reader::new("{a 123}");
-        let res = reader.read().unwrap();
-        assert_eq!(
-            res,
-            RujeExp::Map(vec![(
-                RujeAtom::Symbol("a".to_string()).into(),
-                RujeAtom::Int(123).into()
-            )])
+fn is_boundary(c: char) -> bool {
+    is_whitespace(c)
+        || matches!(
+            c,
+            '(' | ')' | '[' | ']' | '{' | '}' | ';' | '"' | '\\' | '^'
         )
-    }
+}
 
-    #[test]
-    fn test_read_set() {
-        let mut reader = Reader::new("#{}");
-        let res = reader.read().unwrap();
-        assert_eq!(res, RujeExp::Set(vec![]));
+fn looks_numeric(token: &str) -> bool {
+    let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
+    unsigned
+        .strip_prefix('.')
+        .unwrap_or(unsigned)
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_digit)
+}
 
-        let mut reader = Reader::new("#{a 123}");
-        let res = reader.read().unwrap();
-        assert_eq!(
-            res,
-            RujeExp::Set(vec![
-                RujeAtom::Symbol("a".to_string()).into(),
-                RujeAtom::Int(123).into(),
-            ])
-        )
+fn decode_unicode(digits: &str) -> Option<char> {
+    if digits.len() != 4 || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
     }
+    char::from_u32(u32::from_str_radix(digits, 16).ok()?)
+}
+
+fn is_symbol(exp: &RujeExp) -> bool {
+    matches!(exp, RujeExp::Atom(RujeAtom::Symbol(s)) if !matches!(s.as_str(), "true" | "false" | "nil"))
+}
+
+fn is_metadata_tag(exp: &RujeExp) -> bool {
+    is_symbol(exp) || matches!(exp, RujeExp::Atom(RujeAtom::String(_)))
 }

@@ -2,81 +2,74 @@
 <p align="center"><strong>An experimental Clojure reader and REPL in Rust, with no evaluation yet</strong></p>
 <p align="center"><a href="https://github.com/conao3/rust-ruje/stargazers"><img src="https://img.shields.io/github/stars/conao3/rust-ruje?style=flat" alt="GitHub stars"></a></p>
 <p align="center"><a href="#features">Features</a> | <a href="#getting-started">Getting Started</a> | <a href="#development">Development</a> | <a href="#license">License</a></p>
-<h1>Ruje</h1>
 
-A Clojure implementation written in Rust.
+# Ruje
 
-## Overview
-
-Ruje is an experimental Clojure interpreter built from scratch in Rust. The project aims to implement core Clojure semantics while leveraging Rust's performance and safety guarantees.
+Ruje reads a subset of Clojure forms and prints them back. It does not evaluate expressions, so a form like `(+ 1 2)` is printed as written rather than reduced to `3`.
 
 ## Features
 
-- Interactive REPL for evaluating Clojure expressions
-- Reader supporting Clojure's rich data literal syntax:
-  - Symbols and keywords
-  - Integers and floating-point numbers
-  - Strings with escape sequences
-  - Lists `()`
-  - Vectors `[]`
-  - Maps `{}`
-  - Sets `#{}`
+- Symbols, literal keywords (including `:ns/name`), signed decimal `i64` integers, and finite decimal `f64` floats with optional exponents.
+- UTF-8 strings and characters, with named characters and four-digit Unicode scalar escapes (`\u03bb`).
+- Lists `()`, vectors `[]`, maps `{}`, and sets `#{}`. Odd map arity and duplicate keys or set members with identical parsed structure are errors.
+- Comma whitespace, `;` line comments, and `#_` form discards.
+- Metadata prefixes, represented as ordinary `(with-meta form metadata-map)` lists rather than applied at runtime. For example, `^:private value` prints as `(with-meta value {:private true})`.
+- Syntax errors report line and column; library callers can also inspect the UTF-8 byte span and distinguish incomplete input from invalid syntax.
+- The REPL reads multiple forms, including forms spanning several lines.
+
+Ruje does not resolve `::` keywords, implement Clojure's full numeric tower or literal syntax, or support other dispatch forms. It preserves collection input order and does not implement Clojure runtime equality.
 
 ## Getting Started
 
-### Prerequisites
-
-- Rust 1.70 or later
-
-### Installation
+Use Rust and Cargo (tested with 1.88; the checked-in lockfile uses format 4).
 
 ```sh
-git clone https://github.com/conao3/rust-ruje.git
-cd rust-ruje
-cargo build --release
+cargo run --locked
 ```
 
-### Running the REPL
+In a terminal, `...>` shows that the reader is waiting for the rest of the form. Use EOF (Ctrl+D on Unix) to leave.
+
+```text
+Welcome to Ruje!
+ruje> [1
+...>  :名 "雪"]
+[1 :名 "雪"]
+ruje> (+ 1 2)
+(+ 1 2)
+```
+
+Piped input gets forms on standard output, without prompts. A syntax error goes to standard error; the reader continues with the next line, and piped runs exit with a nonzero status if any syntax error occurred.
 
 ```sh
-cargo run
+printf '%s\n' '; a comment' '[:name "ruje"] #{1 2}' | cargo run --quiet --locked
 ```
 
-Example session:
+## Library
 
-```clojure
-(+ 1 2 3)
-[1 2 3]
-{:name "ruje" :version "0.1.0"}
-#{a b c}
-```
+Use `Reader::read_next` to read successive forms until it returns `None`. The original `Reader::read`, `core::read`, and `core::rep` still read one form and return an error if there is no form.
 
-## Project Structure
+```rust
+use ruje::reader::Reader;
 
-```
-src/
-  main.rs    - Entry point and REPL loop
-  lib.rs     - Library exports
-  core.rs    - Read-eval-print pipeline
-  reader.rs  - Clojure reader implementation
-  types/     - Data type definitions
-    atom.rs  - Atomic types (symbols, numbers, strings)
-    exp.rs   - Expression types (lists, vectors, maps, sets)
+fn main() -> Result<(), ruje::reader::ReadError> {
+    let mut reader = Reader::new("[:name \"ruje\"] :next");
+    assert_eq!(reader.read_next()?.unwrap().to_string(), "[:name \"ruje\"]");
+    assert_eq!(reader.read_next()?.unwrap().to_string(), ":next");
+    assert!(reader.read_next()?.is_none());
+    Ok(())
+}
 ```
 
 ## Development
 
-Run tests:
-
 ```sh
-cargo test
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
 ```
 
-Build in release mode:
-
-```sh
-cargo build --release
-```
+To work without network access, add `--offline` to the Cargo build, lint, and test commands once the dependencies are cached.
 
 ## License
 

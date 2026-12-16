@@ -4,7 +4,7 @@ use crate::{reader, types::RujeExp};
 
 pub fn read(input: &str) -> Result<RujeExp> {
     let mut reader = reader::Reader::new(input);
-    Ok(reader.read()?)
+    reader.read()
 }
 
 pub fn eval(input: RujeExp) -> Result<RujeExp> {
@@ -16,5 +16,5 @@ pub fn print(input: RujeExp) -> Result<String> {
 }
 
 pub fn rep(input: &str) -> Result<String> {
-    Ok(print(eval(read(input)?)?)?)
+    print(eval(read(input)?)?)
 }

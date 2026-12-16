@@ -2,9 +2,8 @@
 name = "ruje"
 version = "0.1.0"
 edition = "2021"
-description = "Clojure implementation in Rust"
+description = "Experimental Clojure reader and read-print loop"
 license = "Apache-2.0"
 
 [dependencies]
 anyhow = "1.0.105"
-regex = "1.13.2"

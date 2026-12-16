@@ -1,5 +1,5 @@
 {
-  description = "Clojure implementation in Rust";
+  description = "Experimental Clojure reader and read-print loop";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
