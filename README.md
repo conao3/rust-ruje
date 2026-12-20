@@ -1,9 +1,9 @@
-<p align="center"><img src="docs/assets/banner.png" alt="Ruje: An experimental Clojure reader and REPL in Rust, with no evaluation yet" width="880"></p>
+<p align="center"><img src="docs/assets/banner.png" alt="ruje: An experimental Clojure reader and REPL in Rust, with no evaluation yet" width="880"></p>
 <p align="center"><strong>An experimental Clojure reader and REPL in Rust, with no evaluation yet</strong></p>
 <p align="center"><a href="https://github.com/conao3/rust-ruje/stargazers"><img src="https://img.shields.io/github/stars/conao3/rust-ruje?style=flat" alt="GitHub stars"></a></p>
 <p align="center"><a href="#features">Features</a> | <a href="#getting-started">Getting Started</a> | <a href="#development">Development</a> | <a href="#license">License</a></p>
 
-# Ruje
+# ruje
 
 Ruje reads a subset of Clojure forms and prints them back. It does not evaluate expressions, so a form like `(+ 1 2)` is printed as written rather than reduced to `3`.
 
