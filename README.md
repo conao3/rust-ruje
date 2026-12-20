@@ -5,7 +5,7 @@
 
 # ruje
 
-Ruje reads a subset of Clojure forms and prints them back. It does not evaluate expressions, so a form like `(+ 1 2)` is printed as written rather than reduced to `3`.
+ruje reads a subset of Clojure forms and prints them back. It does not evaluate expressions, so a form like `(+ 1 2)` is printed as written rather than reduced to `3`.
 
 ## Features
 
@@ -17,7 +17,7 @@ Ruje reads a subset of Clojure forms and prints them back. It does not evaluate 
 - Syntax errors report line and column; library callers can also inspect the UTF-8 byte span and distinguish incomplete input from invalid syntax.
 - The REPL reads multiple forms, including forms spanning several lines.
 
-Ruje does not resolve `::` keywords, implement Clojure's full numeric tower or literal syntax, or support other dispatch forms. It preserves collection input order and does not implement Clojure runtime equality.
+ruje does not resolve `::` keywords, implement Clojure's full numeric tower or literal syntax, or support other dispatch forms. It preserves collection input order and does not implement Clojure runtime equality.
 
 ## Getting Started
 
