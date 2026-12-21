@@ -25,12 +25,7 @@
         formatter = pkgs.nixpkgs-fmt;
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
-            (rust-bin.stable.latest.default.override {
-              extensions = [
-                "rust-src"
-                "rust-analyzer"
-              ];
-            })
+            (rust-bin.fromRustupToolchainFile ./rust-toolchain.toml)
           ];
         };
         packages.default = pkgs.callPackage ./default.nix { };

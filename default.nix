@@ -1,7 +1,7 @@
 { makeRustPlatform, rust-bin }:
 
 let
-  toolchain = rust-bin.stable.latest.default;
+  toolchain = rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
   rustPlatform = makeRustPlatform {
     cargo = toolchain;
     rustc = toolchain;
