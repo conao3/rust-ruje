@@ -58,3 +58,14 @@ fn reports_unfinished_input_once_at_eof() {
         b"Error: 1:1: expected ']' before end of input\n"
     );
 }
+
+#[test]
+fn preserves_input_positions_across_recovery_and_multiline_reads() {
+    let result = run("ok\r\n]\r\n雪 [\r\n1\r\n");
+    assert!(!result.status.success());
+    assert_eq!(result.stdout, "ok\n雪\n".as_bytes());
+    assert_eq!(
+        result.stderr,
+        b"Error: 2:1: unexpected ']'\nError: 3:3: expected ']' before end of input\n"
+    );
+}

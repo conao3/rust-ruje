@@ -3,7 +3,7 @@ use std::{
     process::ExitCode,
 };
 
-use ruje::reader::Reader;
+use ruje::reader::{Reader, SourcePosition};
 
 fn repl(
     mut input: impl BufRead,
@@ -16,6 +16,7 @@ fn repl(
     }
 
     let mut buffer = String::new();
+    let mut origin = SourcePosition::default();
     let mut pending = None;
     let mut had_error = false;
     loop {
@@ -35,18 +36,20 @@ fn repl(
             return Ok(had_error);
         }
 
-        let mut reader = Reader::new(&buffer);
+        let mut reader = Reader::with_origin(&buffer, origin);
         loop {
             let before = reader.position();
             match reader.read_next() {
                 Ok(Some(form)) => writeln!(output, "{form}")?,
                 Ok(None) => {
+                    origin.advance(&buffer);
                     buffer.clear();
                     pending = None;
                     break;
                 }
                 Err(error) if error.is_incomplete() => {
                     // Keep the unfinished form, but don't repeat any forms already printed.
+                    origin.advance(&buffer[..before]);
                     buffer.drain(..before);
                     pending = Some(error);
                     break;
@@ -54,6 +57,7 @@ fn repl(
                 Err(error) => {
                     writeln!(diagnostics, "Error: {error}")?;
                     had_error = true;
+                    origin.advance(&buffer);
                     buffer.clear();
                     pending = None;
                     break;

@@ -45,14 +45,63 @@ impl std::error::Error for ReadError {}
 
 type ReadResult<T> = Result<T, ReadError>;
 
+/// Source location of the start of a reader buffer.
+#[derive(Clone, Copy)]
+pub struct SourcePosition {
+    line: usize,
+    column: usize,
+    after_cr: bool,
+}
+
+impl Default for SourcePosition {
+    fn default() -> Self {
+        Self {
+            line: 1,
+            column: 1,
+            after_cr: false,
+        }
+    }
+}
+
+impl SourcePosition {
+    /// Advance past text removed from the front of the buffer.
+    pub fn advance(&mut self, text: &str) {
+        for c in text.chars() {
+            match c {
+                '\r' => {
+                    self.line += 1;
+                    self.column = 1;
+                }
+                '\n' if !self.after_cr => {
+                    self.line += 1;
+                    self.column = 1;
+                }
+                '\n' => {}
+                _ => self.column += 1,
+            }
+            self.after_cr = c == '\r';
+        }
+    }
+}
+
 pub struct Reader<'a> {
+    origin: SourcePosition,
     input: &'a str,
     offset: usize,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(input: &'a str) -> Self {
-        Self { input, offset: 0 }
+        Self::with_origin(input, SourcePosition::default())
+    }
+
+    /// Report lines and columns relative to the source, keeping byte offsets local to input.
+    pub fn with_origin(input: &'a str, origin: SourcePosition) -> Self {
+        Self {
+            origin,
+            input,
+            offset: 0,
+        }
     }
 
     /// Read one form, retaining the original error-on-EOF behavior.
@@ -94,29 +143,13 @@ impl<'a> Reader<'a> {
     }
 
     fn error(&self, span: Range<usize>, message: impl Into<String>, incomplete: bool) -> ReadError {
-        let mut line = 1;
-        let mut column = 1;
-        let mut after_cr = false;
-        for c in self.input[..span.start].chars() {
-            match c {
-                '\r' => {
-                    line += 1;
-                    column = 1;
-                }
-                '\n' if !after_cr => {
-                    line += 1;
-                    column = 1;
-                }
-                '\n' => {}
-                _ => column += 1,
-            }
-            after_cr = c == '\r';
-        }
+        let mut location = self.origin;
+        location.advance(&self.input[..span.start]);
         ReadError {
             message: message.into(),
             span,
-            line,
-            column,
+            line: location.line,
+            column: location.column,
             incomplete,
         }
     }
