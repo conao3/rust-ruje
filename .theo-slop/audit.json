@@ -1,0 +1,12 @@
+{
+  "stage": 1,
+  "scope": ["src/core.rs", "src/lib.rs", "src/main.rs", "src/reader.rs", "src/types.rs", "src/types/atom.rs", "src/types/exp.rs", "tests/reader.rs", "tests/repl.rs"],
+  "tests_reviewed": 18,
+  "no_findings": ["infallible tests", "repetitive comments", "fixed sleeps"],
+  "findings": [
+    {"id":"S1","category":"round-trip bug","location":"src/reader.rs:395-435","evidence":"126 enclosing vectors around ^:a x parse successfully. Reading the printed metadata map fails at 1:141 with reader nesting limit exceeded."},
+    {"id":"S2","category":"dead branch","location":"src/reader.rs:228","evidence":"Every caller of read_form checks for EOF before entering it at lines 115, 193-197 and 246-275."},
+    {"id":"S3","category":"duplicated logic","location":"src/main.rs:45-48,60-63","evidence":"End of buffer and hard error both advance origin, clear the buffer, reset pending and break."},
+    {"id":"S4","category":"public wrappers","location":"src/core.rs:10-16","evidence":"eval returns Ok(input) and print wraps to_string in Ok. Both are exported and used by rep. Preserve compatibility."}
+  ]
+}

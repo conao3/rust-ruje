@@ -1,0 +1,38 @@
+ruje 0.1.0 public library surface at 2f12b53a5ae1507d10be373d338915003a781013
+Explicit implementations and derives. Struct fields are private.
+
+pub mod core
+  pub fn read(input: &str) -> anyhow::Result<RujeExp>
+  pub fn eval(input: RujeExp) -> anyhow::Result<RujeExp>
+  pub fn print(input: RujeExp) -> anyhow::Result<String>
+  pub fn rep(input: &str) -> anyhow::Result<String>
+
+pub mod reader
+  pub struct ReadError
+    impl Debug, Display, std::error::Error
+    pub fn span(&self) -> std::ops::Range<usize>
+    pub fn line(&self) -> usize
+    pub fn column(&self) -> usize
+    pub fn is_incomplete(&self) -> bool
+  pub struct SourcePosition
+    impl Clone, Copy, Default
+    pub fn advance(&mut self, text: &str)
+  pub struct Reader<'a>
+    pub fn new(input: &'a str) -> Self
+    pub fn with_origin(input: &'a str, origin: SourcePosition) -> Self
+    pub fn read(&mut self) -> anyhow::Result<RujeExp>
+    pub fn read_next(&mut self) -> Result<Option<RujeExp>, ReadError>
+    pub fn position(&self) -> usize
+
+pub mod types
+  pub use atom::RujeAtom
+    pub enum RujeAtom { Symbol(String), Keyword(String), Int(i64), Float(f64), String(String), Character(char) }
+    impl Debug, PartialEq, Display
+    pub fn new_symbol<T: Into<String>>(value: T) -> Self
+    pub fn new_keyword<T: Into<String>>(value: T) -> Self
+  pub use exp::RujeExp
+    pub enum RujeExp { Atom(RujeAtom), List(Vec<RujeExp>), Vector(Vec<RujeExp>), Map(Vec<(RujeExp, RujeExp)>), Set(Vec<RujeExp>) }
+    impl Debug, PartialEq, Display, From<RujeAtom>
+
+Binary ruje reads stdin and prints forms on stdout. Prompts require two terminals.
+Piped syntax errors produce stderr diagnostics and failure status.

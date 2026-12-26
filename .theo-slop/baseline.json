@@ -1,0 +1,28 @@
+{
+  "base": "2f12b53a5ae1507d10be373d338915003a781013",
+  "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "environment": "Codex Cloud Linux x86_64, CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2",
+  "command": "cargo test --locked",
+  "wall_seconds": [
+    5.32291122,
+    0.059111679,
+    0.050962907,
+    0.05143399,
+    0.054905889,
+    0.050233391,
+    0.048776863,
+    0.049618125,
+    0.055432152,
+    0.047257616
+  ],
+  "warm_median_seconds": 0.050962907,
+  "first_run": "empty target including dependency preparation",
+  "passed_per_run": {
+    "unit": 1,
+    "reader": 12,
+    "repl": 5
+  },
+  "failures": 0,
+  "observed_flakes": 0
+}
