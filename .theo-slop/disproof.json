@@ -1,0 +1,49 @@
+{
+  "stage": 2,
+  "commit": "d81c076b5c8fce0205be671801d80e2bd12c9e14",
+  "counts": {
+    "survived": 2,
+    "disproved": 1,
+    "vetoed": 1
+  },
+  "findings": [
+    {
+      "id": "S1",
+      "verdict": "survived",
+      "location": "src/reader.rs:157-163,396-435",
+      "reason": "At 126 enclosing vectors, shorthand metadata parses at depth 127. Its generated map puts the first key at depth 128 on reread, triggering the guard. Preserve the recursion limit."
+    },
+    {
+      "id": "S2",
+      "verdict": "survived",
+      "location": "src/reader.rs:228",
+      "reason": "The outer None arm is unreachable. All callers at lines 115, 197 and 275 establish Some without subsequent consumption. Preserve the inner dispatch EOF error and all caller diagnostics."
+    },
+    {
+      "id": "S3",
+      "verdict": "disproved",
+      "location": "src/main.rs:42-64",
+      "reason": "The shared reset is intentional on two complete-buffer paths. Incomplete input retains a suffix. Factoring this short sequence has no demonstrated benefit."
+    },
+    {
+      "id": "S4",
+      "verdict": "vetoed",
+      "location": "src/core.rs:10-19",
+      "reason": "Public API. Both functions are exported via src/lib.rs and called by rep. Preserve their paths, ownership and Result signatures."
+    }
+  ],
+  "supplemental_leads": [
+    {
+      "file": "10wh.md",
+      "verdict": "survived",
+      "scope": "Recorded 12000 distinct integer workload only. Recomputed second-smallest paired ratios of 28.7525x for sets and 11.7054x for maps. Prototype unavailable for independent replay."
+    },
+    {
+      "file": "ci-wins.md",
+      "verdict": "disproved",
+      "scope": "Isolated component timing cannot establish an end-to-end workflow speedup. Cache savings unmeasured."
+    }
+  ],
+  "victim_sleeps": 0,
+  "workflow_actions_lock_needed": false
+}
