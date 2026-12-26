@@ -1,8 +1,9 @@
-use std::{fmt, ops::Range};
+use std::{collections::HashSet, fmt, ops::Range};
 
 use crate::types::{RujeAtom, RujeExp};
 
 const MAX_DEPTH: usize = 128;
+const INTEGER_INDEX_THRESHOLD: usize = 32;
 
 /// A syntax error with a byte span and a one-based line and column.
 #[derive(Debug)]
@@ -112,7 +113,7 @@ impl<'a> Reader<'a> {
     /// Read the next form, or return None after all forms and trivia.
     pub fn read_next(&mut self) -> Result<Option<RujeExp>, ReadError> {
         self.skip_trivia(0)?;
-        self.peek().map(|_| self.read_form(0)).transpose()
+        self.peek().map(|c| self.read_form(0, c)).transpose()
     }
 
     /// The UTF-8 byte offset of the next unread character.
@@ -191,23 +192,23 @@ impl<'a> Reader<'a> {
         start: usize,
         message: &str,
     ) -> ReadResult<RujeExp> {
-        if self.peek().is_none() {
+        let Some(first) = self.peek() else {
             return Err(self.error(start..self.offset, message, true));
-        }
-        self.read_form(depth)
+        };
+        self.read_form(depth, first)
     }
 
-    fn read_form(&mut self, depth: usize) -> ReadResult<RujeExp> {
+    fn read_form(&mut self, depth: usize, first: char) -> ReadResult<RujeExp> {
         self.depth_guard(depth)?;
         let start = self.offset;
-        match self.peek() {
-            Some('(') => self.read_collection(start, depth, Collection::List),
-            Some('[') => self.read_collection(start, depth, Collection::Vector),
-            Some('{') => self.read_collection(start, depth, Collection::Map),
-            Some('"') => self.read_string(start),
-            Some('\\') => self.read_character(start),
-            Some('^') => self.read_metadata(start, depth),
-            Some('#') => {
+        match first {
+            '(' => self.read_collection(start, depth, Collection::List),
+            '[' => self.read_collection(start, depth, Collection::Vector),
+            '{' => self.read_collection(start, depth, Collection::Map),
+            '"' => self.read_string(start),
+            '\\' => self.read_character(start),
+            '^' => self.read_metadata(start, depth),
+            '#' => {
                 self.bump();
                 match self.peek() {
                     Some('{') => self.read_collection(start, depth, Collection::Set),
@@ -221,11 +222,10 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
-            Some(c @ (')' | ']' | '}')) => {
-                Err(self.error(start..start + 1, format!("unexpected '{c}'"), false))
+            ')' | ']' | '}' => {
+                Err(self.error(start..start + 1, format!("unexpected '{first}'"), false))
             }
-            Some(_) => self.read_atom(start),
-            None => Err(self.error(start..start, "expected a form", true)),
+            _ => self.read_atom(start),
         }
     }
 
@@ -240,11 +240,12 @@ impl<'a> Reader<'a> {
         let mut items = Vec::new();
         let mut entries = Vec::new();
         let mut pending_key = None;
+        let mut integers = HashSet::new();
 
         loop {
             self.skip_trivia(depth + 1)?;
             let item_start = self.offset;
-            match self.peek() {
+            let first = match self.peek() {
                 Some(c) if c == closing => {
                     self.bump();
                     if pending_key.is_some() {
@@ -270,15 +271,15 @@ impl<'a> Reader<'a> {
                         true,
                     ));
                 }
-                Some(_) => {}
-            }
-            let item = self.read_form(depth + 1)?;
+                Some(c) => c,
+            };
+            let item = self.read_form(depth + 1, first)?;
             match collection {
                 Collection::Map => {
                     if let Some(key) = pending_key.take() {
                         entries.push((key, item));
                     } else {
-                        if entries.iter().any(|(key, _)| key == &item) {
+                        if is_duplicate(&item, &mut integers, entries.iter().map(|(key, _)| key)) {
                             return Err(self.error(
                                 item_start..self.offset,
                                 "duplicate map key",
@@ -288,7 +289,7 @@ impl<'a> Reader<'a> {
                         pending_key = Some(item);
                     }
                 }
-                Collection::Set if items.contains(&item) => {
+                Collection::Set if is_duplicate(&item, &mut integers, items.iter()) => {
                     return Err(self.error(item_start..self.offset, "duplicate set member", false));
                 }
                 _ => items.push(item),
@@ -414,6 +415,14 @@ impl<'a> Reader<'a> {
                 ));
             }
         };
+        // Expanded shorthand nests its entry one level deeper, like an explicit map.
+        if depth + 2 >= MAX_DEPTH && metadata != RujeExp::Map(vec![]) {
+            return Err(self.error(
+                spec_start..self.offset,
+                "reader nesting limit exceeded",
+                false,
+            ));
+        }
 
         self.skip_trivia(depth + 1)?;
         let target_start = self.offset;
@@ -497,6 +506,26 @@ impl Collection {
             Self::Vector => ']',
             Self::Map | Self::Set => '}',
         }
+    }
+}
+
+/// Scan small collections. In larger ones, index integers, which only equal integers.
+fn is_duplicate<'a>(
+    item: &RujeExp,
+    integers: &mut HashSet<i64>,
+    mut seen: impl ExactSizeIterator<Item = &'a RujeExp>,
+) -> bool {
+    match item {
+        RujeExp::Atom(RujeAtom::Int(value)) if seen.len() >= INTEGER_INDEX_THRESHOLD => {
+            if integers.is_empty() {
+                integers.extend(seen.filter_map(|other| match other {
+                    RujeExp::Atom(RujeAtom::Int(value)) => Some(*value),
+                    _ => None,
+                }));
+            }
+            !integers.insert(*value)
+        }
+        _ => seen.any(|other| other == item),
     }
 }
 

@@ -215,3 +215,46 @@ fn limits_nesting_and_rejects_unsupported_dispatch() {
     }
     assert!(!reject("#🙂").is_incomplete());
 }
+
+#[test]
+fn metadata_at_the_nesting_limit_round_trips_or_is_rejected() {
+    let nest = |form: &str, depth: usize| "[".repeat(depth) + form + &"]".repeat(depth);
+    for (form, deepest) in [
+        ("^:a x", 125),
+        ("^String x", 125),
+        (r#"^"s" x"#, 125),
+        ("^{:a true} x", 125),
+        ("^{} x", 126),
+    ] {
+        let accepted = read(&nest(form, deepest));
+        assert_eq!(read(&accepted.to_string()), accepted, "{form}");
+        let error = reject(&nest(form, deepest + 1));
+        assert!(error.to_string().contains("nesting limit exceeded"));
+        assert!(!error.is_incomplete(), "{form}");
+    }
+    let error = reject(&nest("^:a x", 126));
+    assert_eq!(error.span(), 127..129);
+}
+
+#[test]
+fn detects_integer_duplicates_only_among_keys_and_members() {
+    assert_eq!(reject("#{x 1 +1}").span(), 6..8);
+    assert_eq!(reject("{1 0 x 0 +1 0}").span(), 9..11);
+    assert_eq!(reject("#{1 [1] [1]}").span(), 8..11);
+    for input in ["{1 2 2 3 4 2}", "#{1 1.0 [1] x}", "#{1 #{1} {1 1}}"] {
+        assert_eq!(read(input).to_string(), input);
+    }
+    // Cross the size at which integer lookup switches from scanning to an index.
+    for count in [31, 32, 33, 100] {
+        let members: String = (0..count).map(|n| format!("{n} ")).collect();
+        let entries: String = (0..count).map(|n| format!("{n} 0 ")).collect();
+        for duplicate in [0, count / 2, count - 1] {
+            let set = format!("#{{x {members}+{duplicate}}}");
+            assert_eq!(&set[reject(&set).span()], format!("+{duplicate}"));
+            let map = format!("{{x 0 {entries}+{duplicate} 0}}");
+            assert_eq!(&map[reject(&map).span()], format!("+{duplicate}"));
+        }
+        read(&format!("#{{x {members}{count} 0.0}}"));
+        read(&format!("{{x 0 {entries}{count} 0 0.0 0}}"));
+    }
+}
